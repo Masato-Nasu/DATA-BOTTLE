@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('static guardrails for privileged API credential transport',()=>{
+ const src=read('app/src/main/java/jp/masatolab/databottle/data/OpenAiUsageClient.kt');
+ assert.match(src,/endpoint.protocol != "https" \|\| endpoint.host != "api.openai.com"/);
+ assert.match(src,/instanceFollowRedirects = false/);
+ assert.match(src,/useCaches = false/);
+ assert.match(src,/MAX_RESPONSE_BYTES - total/);
+ assert.match(src,/MAX_RESPONSE_BYTES = 2 \* 1024 \* 1024/);
+ assert.match(src,/\+\+pageCount > MAX_PAGES/);
+ assert.match(src,/!seenPages.add\(nextPage\)/);
+ assert.doesNotMatch(src,/readText\(\)/);
+ const manifest=read('app/src/main/AndroidManifest.xml');
+ assert.match(manifest,/android:usesCleartextTraffic="false"/);
+ assert.match(manifest,/android:allowBackup="false"/);
+ const storage=read('app/src/main/java/jp/masatolab/databottle/data/SecretStore.kt');
+ assert.match(storage,/AndroidKeyStore/);assert.match(storage,/AES\/GCM\/NoPadding/);
+});
