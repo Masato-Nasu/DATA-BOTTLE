@@ -67,10 +67,13 @@ class OpenAiUsageClient {
         val end = (System.currentTimeMillis() / 1000L) + 1L
 
         var nextPage: String? = null
+        val seenPages = mutableSetOf<String>()
+        var pageCount = 0
         val merged = JSONObject().put("data", org.json.JSONArray())
         val mergedData = merged.getJSONArray("data")
 
         do {
+            if (++pageCount > MAX_PAGES) return EndpointResult.Failure("PAGE LIMIT")
             val pagePart = nextPage?.let {
                 "&page=" + URLEncoder.encode(it, StandardCharsets.UTF_8.name())
             }.orEmpty()
@@ -85,6 +88,9 @@ class OpenAiUsageClient {
                     }
                     val hasMore = result.json.optBoolean("has_more", false)
                     nextPage = if (hasMore) result.json.optString("next_page", null) else null
+                    if (hasMore && (nextPage.isNullOrBlank() || nextPage.length > 4096 || !seenPages.add(nextPage))) {
+                        return EndpointResult.Failure("INVALID PAGINATION")
+                    }
                 }
             }
         } while (!nextPage.isNullOrBlank())
@@ -112,7 +118,13 @@ class OpenAiUsageClient {
     private fun getJson(url: String, key: String): EndpointResult {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(url).openConnection() as HttpURLConnection
+            val endpoint = URL(url)
+            if (endpoint.protocol != "https" || endpoint.host != "api.openai.com" || endpoint.userInfo != null || (endpoint.port != -1 && endpoint.port != 443)) {
+                return EndpointResult.Failure("INVALID ENDPOINT")
+            }
+            connection = endpoint.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
             connection.requestMethod = "GET"
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
@@ -121,8 +133,22 @@ class OpenAiUsageClient {
             connection.setRequestProperty("Accept", "application/json")
 
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 300..399) return EndpointResult.Failure("REDIRECT BLOCKED")
+            val body = if (code in 200..299) {
+                connection.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (n > MAX_RESPONSE_BYTES - total) return EndpointResult.Failure("RESPONSE TOO LARGE")
+                        out.write(buffer, 0, n)
+                        total += n
+                    }
+                    out.toString(StandardCharsets.UTF_8.name())
+                }
+            } else ""
 
             when {
                 code in 200..299 -> EndpointResult.Success(JSONObject(body.ifBlank { "{}" }))
@@ -145,5 +171,7 @@ class OpenAiUsageClient {
 
     companion object {
         private const val BASE_URL = "https://api.openai.com/v1"
+        private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+        private const val MAX_PAGES = 32
     }
 }

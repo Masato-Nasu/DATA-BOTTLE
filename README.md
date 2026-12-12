@@ -152,3 +152,7 @@ DATA-BOTTLE-v0.1.7-debug.apk
 ```text
 jp.masatolab.databottle
 ```
+
+## Security maintenance (2026-12-12, source revision)
+
+The usage client sends the existing admin key only to the HTTPS OpenAI API endpoint. Redirects and HTTP caching are disabled; response size is limited to 2 MiB per request and pagination to 32 pages, with repeated or invalid page cursors rejected. Errors do not display response bodies. Android cleartext traffic is explicitly disabled. Existing Keystore-backed key storage, metrics and app permissions remain unchanged. The limits fail visibly rather than report incomplete cost totals. This source revision is not a new signed APK; Android build and device verification are required before release.
